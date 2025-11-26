@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Meter Pole & Road Network Map</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+    
+    <style>
+        /* Define the map container size */
+        #map { height: 100vh; width: 100%; }
+        /* Make sure the body and html take up the full screen */
+        body, html { margin: 0; padding: 0; }
+    </style>
+</head>
+<body>
+
+    <div id="map"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <script>
+        // --- 1. CONFIGURATION ---
+        
+        const POLE_COLOR_MAP = {
+            '1': '#e6194b', // Red
+            '2': '#f58231', // Orange
+            '3': '#452829', // Brown
+            '4': '#3cb44b', // Green
+            '5': '#4363d8', // Blue
+            '6': '#911eb4', // Purple
+            '7': '#00A8CC', // Cyan
+            '8': '#f032e6', // Magenta
+            '9': '#628141', // Lime Green
+            '10': '#364F6B', // Dark Blue/Black
+            'default': '#000000' 
+        };
+        
+        const CENTER_LAT = 8.2335;
+        const CENTER_LON = 124.239;
+        const INITIAL_ZOOM = 16;
+        
+        // --- 2. MAP INITIALIZATION & BASE LAYERS (UPDATED) ---
+        
+        const map = L.map('map').setView([CENTER_LAT, CENTER_LON], INITIAL_ZOOM);
+
+        // Define Base Layers
+        const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors | Data Processed by User',
+            maxZoom: 19
+        }).addTo(map); // Add OSM as the default layer
+
+        const esriStreetLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+            attribution: 'Tiles © Esri & Contributors',
+            maxZoom: 19
+        });
+        
+        const esriImageryLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+            attribution: 'Tiles © Esri & Contributors | Source: Esri, Maxar',
+            maxZoom: 19
+        });
+
+        // Group Base Layers for Layer Control
+        const baseLayers = {
+            "OpenStreetMap (Default)": osmLayer,
+            "Esri Street Map": esriStreetLayer,
+            "Esri World Imagery": esriImageryLayer
+        };
+        
+        // Global object to hold all GeoJSON layers
+        const overlayLayers = {};
+
+
+        // --- 3. LAYER LOADING FUNCTION (MODIFIED) ---
+        
+        async function loadGeoJsonLayer(url, name, styleOptions, pointToLayerFunc) {
+            try {
+                const response = await fetch(url); 
+                if (!response.ok) {
+                    throw new Error(`File not found or network error. Status: ${response.status}`);
+                }
+                const data = await response.json();
+                
+                const geoJsonLayer = L.geoJson(data, {
+                    style: styleOptions,
+                    pointToLayer: pointToLayerFunc,
+                    onEachFeature: (feature, layer) => {
+                        if (name === "Meter Poles" && feature.properties.POLE_ID) {
+                            layer.bindPopup(`<b>Pole ID:</b> ${feature.properties.POLE_ID}<br><b>Block:</b> ${feature.properties.BLOCK}<br>Node: ${feature.properties.nearest_node_id}`);
+                        }
+                    }
+                }).addTo(map);
+
+                // Add to global overlayLayers object instead of creating a new control
+                overlayLayers[name] = geoJsonLayer;
+
+            } catch (error) {
+                console.error(`--- CRITICAL GEOJSON LOAD ERROR for ${name} ---`);
+                console.error(`Check file path: ${url}. Error:`, error);
+                // Removed the alert to prevent multiple popups, console log is sufficient
+            }
+        }
+
+        // --- 4. LAYER DEFINITIONS AND LOADING ---
+        
+        // Define all GeoJSON layers to load
+        const layersToLoad = [
+            // 1. Road Network Edges (Lines) 
+            {
+                url: 'OUTPUT_GEOJSON/road_network_edges.geojson', 
+                name: 'Road Network (Edges)', 
+                style: { color: '#888888', weight: 10, opacity: 0.5 }
+            },
+            // 2. Road Network Nodes (Intersections)
+            {
+                url: 'OUTPUT_GEOJSON/road_network_nodes.geojson', 
+                name: 'Road Nodes (Intersections)',
+                pointToLayer: (feature, latlng) => {
+                    return L.circleMarker(latlng, { radius: 3, fillColor: "#000000", color: "#000000", weight: 1, opacity: 1, fillOpacity: 0.8 });
+                }
+            },
+            // 3. (Optional) Manual Connectors (Dashed Red for visibility)
+            {
+                url: 'manual_edges_CORRECTED.geojson', 
+                name: 'Manual Connectors', 
+                style: { color: '#888888', weight: 10, opacity: 0.5 }
+            },
+            // 4. Snapped Meter Poles (Points) - FINAL file
+            {
+                url: 'OUTPUT_GEOJSON/meter_poles_snapped_FINAL.geojson', 
+                name: 'Meter Poles',
+                pointToLayer: (feature, latlng) => {
+                    const block = String(feature.properties.BLOCK);
+                    const color = POLE_COLOR_MAP[block] || POLE_COLOR_MAP.default;
+
+                    return L.circleMarker(latlng, {
+                        radius: 5,
+                        fillColor: color, 
+                        color: color,
+                        weight: 1.5,
+                        opacity: 1,
+                        fillOpacity: 0.9
+                    });
+                }
+            }
+        ];
+        
+        // Asynchronously load all layers
+        Promise.all(layersToLoad.map(layer => 
+            loadGeoJsonLayer(layer.url, layer.name, layer.style, layer.pointToLayer)
+        ))
+        .then(() => {
+            // Add a single layer control once all GeoJSON overlays are loaded
+            L.control.layers(baseLayers, overlayLayers, { collapsed: false }).addTo(map);
+        });
+
+    </script>
+</body>
+</html>
